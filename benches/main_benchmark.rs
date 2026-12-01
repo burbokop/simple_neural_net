@@ -2,7 +2,7 @@ use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use rand::Rng;
 use rand_pcg::Pcg64;
 use rand_seeder::Seeder;
-use simple_neural_net::{normalizers, Arr, Layer as _, PerceptronLayer};
+use simple_neural_net::{normalizers, Arr, Layer as _, Perceptron, PerceptronLayer};
 
 simple_neural_net::compose_layers!(Net, 16, 8, 8);
 
@@ -100,5 +100,34 @@ fn main_benchmark(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, main_benchmark);
+simple_neural_net::compose_layers!(Net24, 24, 16, 16);
+
+fn perceptron<const SIZE: usize>(rng: &mut Pcg64) -> Perceptron<Float, SIZE> {
+    let weights = Arr::rand(rng, (-1.)..=1.);
+    Perceptron::new(weights, rng.gen_range((-1.)..=1.))
+}
+
+/// Shape used by the `bugs` simulator.
+fn bugs_shape_benchmark(c: &mut Criterion) {
+    let mut rng: Pcg64 = Seeder::from([5, 6, 7]).make_rng();
+    let l0: [Perceptron<Float, 24>; 16] = std::array::from_fn(|_| perceptron(&mut rng));
+    let l1: [Perceptron<Float, 16>; 16] = std::array::from_fn(|_| perceptron(&mut rng));
+    let net: Net24<Float> = Net24::new(l0.into(), l1.into());
+    let input: [Float; 24] = std::array::from_fn(|_| rng.gen_range((-1.)..=1.));
+
+    c.bench_function("proceed 24-16-16", |b| {
+        b.iter(|| black_box(net.proceed(black_box(&input), normalizers::fast_fake_sigmoid)[0]))
+    });
+
+    c.bench_function("proceed_verbosely 24-16-16", |b| {
+        b.iter(|| {
+            black_box(
+                net.proceed_verbosely(black_box(&input), normalizers::fast_fake_sigmoid)
+                    .1[0],
+            )
+        })
+    });
+}
+
+criterion_group!(benches, main_benchmark, bugs_shape_benchmark);
 criterion_main!(benches);
