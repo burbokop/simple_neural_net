@@ -1,5 +1,13 @@
 use simple_neural_net::{compose_layers, Layer};
 
+/// Element-wise comparison with a tolerance: summation order inside the net may change the last
+/// bits of results.
+fn assert_close<const N: usize>(actual: &simple_neural_net::Arr<f64, N>, expected: [f64; N]) {
+    for (a, e) in actual.iter().zip(expected) {
+        assert!((a - e).abs() < 1e-12, "{:?} != {:?}", actual, expected);
+    }
+}
+
 fn sigmoid(x: f64) -> f64 {
     use std::f64::consts::E;
     1. / (1. + E.powf(-x))
@@ -135,40 +143,37 @@ fn some_random_data() {
         .into();
 
     let (r0, r1, r2) = net.proceed_verbosely(&[0., 0., 0., 0., 0.], sigmoid);
-    assert_eq!(
-        r0,
+    assert_close(
+        &r0,
         [
             0.4685590392079321,
             0.3241400948089962,
             0.4931504285266613,
             0.46764029453106043,
             0.4738638438669556,
-        ]
-        .into()
+        ],
     );
 
-    assert_eq!(
-        r1,
+    assert_close(
+        &r1,
         [
             0.7202266542687809,
             0.7336345764669905,
             0.7289833548987463,
             0.659538830347747,
             0.6893929638879918,
-        ]
-        .into()
+        ],
     );
 
-    assert_eq!(
-        r2,
+    assert_close(
+        &r2,
         [
             0.7807506702225895,
             0.7855329896417399,
             0.7628528229489719,
             0.8277331400714887,
             0.883076290980655,
-        ]
-        .into()
+        ],
     );
 }
 

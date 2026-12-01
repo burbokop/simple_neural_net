@@ -139,13 +139,14 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
 
         impl<T> simple_neural_net::Layer<T, #input_size, #last_output_size> for #type_name<T>
         where
-            T: Clone,
+            T: Copy,
+            T: std::ops::Add<Output = T>,
             T: std::ops::Mul<Output = T>,
             T: std::ops::Sub<Output = T>,
             T: std::iter::Sum<T>,
         {
             #[inline(always)]
-            fn proceed(&self, input: &[T; #input_size], normalizer: fn(T) -> T) -> simple_neural_net::Arr<T, #last_output_size> {
+            fn proceed<F: Fn(T) -> T + Copy>(&self, input: &[T; #input_size], normalizer: F) -> simple_neural_net::Arr<T, #last_output_size> {
                 let r0 = self.l0.proceed(input, normalizer);
                 #(#proceed_calls;)*
                 #final_result_var_name
@@ -155,11 +156,12 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
         impl<T> #type_name<T> {
             /// proceed_verbosely - proceed and return all actications on all layers as a result
             #[inline(always)]
-            fn proceed_verbosely(&self, input: &[T; #input_size], normalizer: fn(T) -> T) -> (
+            fn proceed_verbosely<F: Fn(T) -> T + Copy>(&self, input: &[T; #input_size], normalizer: F) -> (
                 #(simple_neural_net::Arr<T, {#output_sizes}>,)*
             )
             where
-                T: Clone,
+                T: Copy,
+                T: std::ops::Add<Output = T>,
                 T: std::ops::Mul<Output = T>,
                 T: std::ops::Sub<Output = T>,
                 T: std::iter::Sum<T>,
