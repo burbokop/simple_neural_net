@@ -1,5 +1,9 @@
 # Features
 
+### Constants as layer sizes ☑
+
+`compose_layers!` takes layer sizes as const expressions: integer literals, constants (`compose_layers!(Net, INPUT_SIZE, HIDDEN_SIZE, OUTPUT_SIZE)`) or expressions (`N * 2`). Each is put into braces where it is used as a const generic argument.
+
 Legend:
 * ☐ - not yet done
 * ☑ - done
@@ -23,9 +27,11 @@ In the `bugs` simulator, the native build made the brain forward pass slower (71
 - The vectors then have to be reduced to a single value with shuffles.
 - For such short sums, that overhead outweighs the wider arithmetic.
 
-**What could work: compute several neurons side by side.** Store a layer's weights transposed (input-major, contiguous across neurons) and accumulate one vector of outputs per input: `out[j] += w[i][j] * input[i]` with `j` vectorized. That needs no horizontal reductions, and every addition stays in the same order as a sequential sum. This is a substantial change of `PerceptronLayer`'s storage:
-- `perceptrons()` and `perceptrons_mut()` return per-neuron `Perceptron`s today and would need a different API or a cached transposed copy kept in sync;
-- the serialized format must stay compatible.
+**Done: several neurons side by side** (branch `transposed-forward`). Each `PerceptronLayer` keeps an input-major copy of its weights (`Transposed`, contiguous across neurons) and accumulates one vector of outputs per input: `out[j] += w[i][j] * input[i]` with `j` vectorized. It needs no horizontal reductions, and every addition is in the same order as a sequential sum (the bias is subtracted at the end). The API and the serialized format are unchanged:
+- the copy is made on the first forward pass (`OnceLock`, so layers stay `Send + Sync`), `perceptrons_mut()` drops it, and serde skips it;
+- `proceed 24-16-16`: 67.5 ns → 35.7 ns (-47%); `proceed` 16-8-8 is unchanged (its sizes are multiples of the old 8 partial sums, so it had no leftovers).
+
+Wider vectors may help now that neurons are computed side by side: worth measuring again with `target-cpu=native` before any explicit SIMD work.
 
 **Constraints for any explicit SIMD work.**
 - **Reproducibility.** Users such as `bugs` rely on seeded runs giving the same results on every machine. FMA rounds differently from a separate multiply and add, and code paths chosen at runtime (`is_x86_feature_detected!`, `#[target_feature]`, `multiversion`) make results depend on the CPU. Either keep one code path for all CPUs, or make CPU-specific paths opt-in and documented as non-reproducible.
