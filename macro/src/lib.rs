@@ -1,11 +1,11 @@
 use proc_macro::TokenStream;
-use syn::{self, parse::Parse, Ident, LitInt, Token};
 use quote::{format_ident, quote, ToTokens};
+use syn::{self, parse::Parse, Expr, Ident, Token};
 
-#[derive(Debug)]
 struct ParsedInput {
     type_name: Ident,
-    layers: Vec<usize>,
+    /// Layer sizes: const expressions (integer literals, constants, `N * 2`, ...).
+    layers: Vec<Expr>,
 }
 
 impl Parse for ParsedInput {
@@ -14,30 +14,32 @@ impl Parse for ParsedInput {
             panic!("At least a type must be specified");
         }
         let type_name = input.parse::<Ident>()?;
-        let mut layers: Vec<usize> = Default::default();
+        let mut layers: Vec<Expr> = Default::default();
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
-            layers.push(input.parse::<LitInt>()?.base10_parse()?);
+            layers.push(input.parse::<Expr>()?);
         }
         Ok(Self { type_name, layers })
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct PerceptronLayerType {
-    input_size: usize,
-    output_size: usize,
+    input_size: Expr,
+    output_size: Expr,
 }
 
 impl ToTokens for PerceptronLayerType {
     fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
-        let input_size = self.input_size;
-        let output_size = self.output_size;
-        tokens.extend(quote!(simple_neural_net::PerceptronLayer<T, #input_size, #output_size>))
+        let input_size = &self.input_size;
+        let output_size = &self.output_size;
+        // braces: const generic arguments other than literals and plain names must be blocks
+        tokens.extend(
+            quote!(simple_neural_net::PerceptronLayer<T, { #input_size }, { #output_size }>),
+        )
     }
 }
 
-#[derive(Debug)]
 struct PerceptronLayerField {
     index: usize,
     tp: PerceptronLayerType,
@@ -90,10 +92,16 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
         let mut layers: Vec<PerceptronLayerField> = Default::default();
         layers.reserve(parsed.layers.len() - 1);
         for i in 0..parsed.layers.len() - 1 {
-            let input_size = parsed.layers[i + 0];
-            let output_size = parsed.layers[i + 1];
+            let input_size = parsed.layers[i + 0].clone();
+            let output_size = parsed.layers[i + 1].clone();
 
-            layers.push(PerceptronLayerField { index: i, tp: PerceptronLayerType { input_size, output_size } });
+            layers.push(PerceptronLayerField {
+                index: i,
+                tp: PerceptronLayerType {
+                    input_size,
+                    output_size,
+                },
+            });
         }
         layers
     };
@@ -102,19 +110,29 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
         let mut calls: Vec<ProceedCall> = Default::default();
         calls.reserve(parsed.layers.len() - 1);
         for i in 1..parsed.layers.len() - 1 {
-            calls.push(ProceedCall { layer_index: i, input_index: i - 1, output_input: i });
+            calls.push(ProceedCall {
+                layer_index: i,
+                input_index: i - 1,
+                output_input: i,
+            });
         }
         calls
     };
 
     let type_name = parsed.type_name;
-    let input_size = parsed.layers[0];
-    let last_output_size = parsed.layers[parsed.layers.len() - 1];
-    let init_args: Vec<_> = (0..parsed.layers.len() - 1).map(|x| format_ident!("l{}", x)).collect();
+    let input_size = &parsed.layers[0];
+    let last_output_size = &parsed.layers[parsed.layers.len() - 1];
+    let init_args: Vec<_> = (0..parsed.layers.len() - 1)
+        .map(|x| format_ident!("l{}", x))
+        .collect();
     let final_result_var_name = format_ident!("r{}", proceed_calls.len());
-    let layer_types: Vec<_> = fields.iter().map(|x|x.tp.clone()).collect();
-    let init_from_tuple_field: Vec<_> = (0..parsed.layers.len() - 1).map(|index| InitFromTupleField{ index }).collect();
-    let activations: Vec<_> = (0..parsed.layers.len() - 1).map(|x| format_ident!("r{}", x)).collect();
+    let layer_types: Vec<_> = fields.iter().map(|x| x.tp.clone()).collect();
+    let init_from_tuple_field: Vec<_> = (0..parsed.layers.len() - 1)
+        .map(|index| InitFromTupleField { index })
+        .collect();
+    let activations: Vec<_> = (0..parsed.layers.len() - 1)
+        .map(|x| format_ident!("r{}", x))
+        .collect();
     let output_sizes = &parsed.layers[1..parsed.layers.len()];
 
     quote!(
@@ -137,7 +155,7 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
             }
         }
 
-        impl<T> simple_neural_net::Layer<T, #input_size, #last_output_size> for #type_name<T>
+        impl<T> simple_neural_net::Layer<T, { #input_size }, { #last_output_size }> for #type_name<T>
         where
             T: Copy,
             T: std::ops::Add<Output = T>,
@@ -146,7 +164,7 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
             T: std::iter::Sum<T>,
         {
             #[inline(always)]
-            fn proceed<F: Fn(T) -> T + Copy>(&self, input: &[T; #input_size], normalizer: F) -> simple_neural_net::Arr<T, #last_output_size> {
+            fn proceed<F: Fn(T) -> T + Copy>(&self, input: &[T; { #input_size }], normalizer: F) -> simple_neural_net::Arr<T, { #last_output_size }> {
                 let r0 = self.l0.proceed(input, normalizer);
                 #(#proceed_calls;)*
                 #final_result_var_name
@@ -156,7 +174,7 @@ pub fn compose_layers(input: TokenStream) -> TokenStream {
         impl<T> #type_name<T> {
             /// proceed_verbosely - proceed and return all actications on all layers as a result
             #[inline(always)]
-            fn proceed_verbosely<F: Fn(T) -> T + Copy>(&self, input: &[T; #input_size], normalizer: F) -> (
+            fn proceed_verbosely<F: Fn(T) -> T + Copy>(&self, input: &[T; { #input_size }], normalizer: F) -> (
                 #(simple_neural_net::Arr<T, {#output_sizes}>,)*
             )
             where
